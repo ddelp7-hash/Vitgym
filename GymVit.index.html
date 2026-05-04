@@ -1,0 +1,357 @@
+import React, { useState, useEffect } from 'react';
+import { initializeApp } from 'firebase/app';
+import { 
+  getFirestore, 
+  collection, 
+  doc, 
+  onSnapshot, 
+  addDoc, 
+  query, 
+  orderBy, 
+  serverTimestamp 
+} from 'firebase/firestore';
+import { 
+  getAuth, 
+  signInAnonymously, 
+  signInWithCustomToken, 
+  onAuthStateChanged 
+} from 'firebase/auth';
+import { 
+  Dumbbell, 
+  Trophy, 
+  History, 
+  Plus, 
+  Heart, 
+  Calendar, 
+  User as UserIcon,
+  CheckCircle2,
+  AlertCircle
+} from 'lucide-react';
+
+// Configuração Firebase (Injetada pelo ambiente)
+const firebaseConfig = JSON.parse(__firebase_config);
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'gymvit-br-123';
+
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [activeTab, setActiveTab] = useState('home');
+  const [workouts, setWorkouts] = useState([]);
+  const [showModal, setShowModal] = useState(false);
+  const [loading, setLoading] = useState(true);
+  
+  // Form State
+  const [workoutType, setWorkoutType] = useState('Musculação');
+  const [duration, setDuration] = useState('');
+
+  // 1. Autenticação (Regra 3)
+  useEffect(() => {
+    const initAuth = async () => {
+      try {
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+      } catch (error) {
+        console.error("Erro na autenticação:", error);
+      }
+    };
+    initAuth();
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setUser(user);
+      setLoading(false);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // 2. Busca de Dados em Tempo Real (Regra 1 e 2)
+  useEffect(() => {
+    if (!user) return;
+
+    // Usando caminho público para que o casal compartilhe os mesmos dados
+    const workoutsRef = collection(db, 'artifacts', appId, 'public', 'data', 'workouts');
+    
+    // Query simples (sem orderBy complexo para evitar necessidade de índices manuais)
+    const q = query(workoutsRef);
+
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const docs = snapshot.docs.map(doc => ({
+        id: doc.id,
+        ...doc.data()
+      }));
+      // Ordenação em memória (Regra 2)
+      const sorted = docs.sort((a, b) => (b.timestamp?.seconds || 0) - (a.timestamp?.seconds || 0));
+      setWorkouts(sorted);
+    }, (error) => {
+      console.error("Erro ao buscar treinos:", error);
+    });
+
+    return () => unsubscribe();
+  }, [user]);
+
+  const handleAddWorkout = async (e) => {
+    e.preventDefault();
+    if (!duration || !user) return;
+
+    try {
+      const workoutsRef = collection(db, 'artifacts', appId, 'public', 'data', 'workouts');
+      await addDoc(workoutsRef, {
+        type: workoutType,
+        duration: parseInt(duration),
+        userId: user.uid,
+        userName: user.isAnonymous ? "Atleta" : (user.displayName || "Atleta"),
+        timestamp: serverTimestamp()
+      });
+      setShowModal(false);
+      setDuration('');
+    } catch (error) {
+      console.error("Erro ao salvar treino:", error);
+    }
+  };
+
+  const calculatePoints = () => {
+    return workouts.reduce((acc, curr) => acc + (curr.duration * 2), 0);
+  };
+
+  if (loading) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-zinc-950 text-white">
+        <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-pink-500"></div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-zinc-950 text-zinc-100 font-sans pb-24">
+      {/* Header */}
+      <header className="p-6 bg-zinc-900/50 border-b border-zinc-800 sticky top-0 backdrop-blur-md z-10">
+        <div className="flex justify-between items-center max-w-2xl mx-auto">
+          <div className="flex items-center gap-2">
+            <div className="p-2 bg-pink-500 rounded-lg">
+              <Dumbbell className="text-white" size={24} />
+            </div>
+            <h1 className="text-2xl font-black tracking-tighter italic uppercase text-pink-500">GymVit</h1>
+          </div>
+          <div className="flex items-center gap-2 bg-zinc-800 px-3 py-1 rounded-full text-sm font-medium">
+            <Trophy size={16} className="text-yellow-500" />
+            <span>{calculatePoints()} pts</span>
+          </div>
+        </div>
+      </header>
+
+      <main className="p-4 max-w-2xl mx-auto">
+        {activeTab === 'home' && (
+          <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+            {/* Status Card */}
+            <div className="bg-gradient-to-br from-pink-600 to-rose-700 rounded-3xl p-6 shadow-xl relative overflow-hidden">
+              <div className="relative z-10">
+                <p className="text-pink-100 text-sm font-medium opacity-90 uppercase tracking-wider">Status do Casal</p>
+                <h2 className="text-3xl font-bold mt-1">Nível: Monstros! 💪</h2>
+                <div className="mt-4 bg-black/20 rounded-2xl p-4 backdrop-blur-sm">
+                  <div className="flex justify-between text-sm mb-2">
+                    <span>Meta Semanal</span>
+                    <span>{workouts.length}/10 treinos</span>
+                  </div>
+                  <div className="w-full bg-black/20 rounded-full h-2">
+                    <div 
+                      className="bg-white rounded-full h-2 transition-all duration-1000" 
+                      style={{ width: `${Math.min((workouts.length / 10) * 100, 100)}%` }}
+                    ></div>
+                  </div>
+                </div>
+              </div>
+              <Heart className="absolute -bottom-4 -right-4 text-white/10 w-32 h-32" />
+            </div>
+
+            {/* Quick Stats */}
+            <div className="grid grid-cols-2 gap-4">
+              <div className="bg-zinc-900 border border-zinc-800 p-4 rounded-2xl">
+                <Calendar className="text-pink-500 mb-2" size={20} />
+                <p className="text-zinc-400 text-xs">Total de Treinos</p>
+                <p className="text-2xl font-bold">{workouts.length}</p>
+              </div>
+              <div className="bg-zinc-900 border border-zinc-800 p-4 rounded-2xl">
+                <History className="text-blue-500 mb-2" size={20} />
+                <p className="text-zinc-400 text-xs">Minutos Totais</p>
+                <p className="text-2xl font-bold">{workouts.reduce((a, b) => a + b.duration, 0)}'</p>
+              </div>
+            </div>
+
+            {/* Recent Activity */}
+            <section>
+              <h3 className="text-lg font-bold mb-4 flex items-center gap-2">
+                <History size={18} className="text-pink-500" /> Atividade Recente
+              </h3>
+              <div className="space-y-3">
+                {workouts.length === 0 ? (
+                  <div className="text-center py-10 bg-zinc-900/30 border border-dashed border-zinc-800 rounded-2xl">
+                    <p className="text-zinc-500">Nenhum treino registrado ainda. Vamos começar?</p>
+                  </div>
+                ) : (
+                  workouts.slice(0, 5).map((w) => (
+                    <div key={w.id} className="bg-zinc-900 border border-zinc-800 p-4 rounded-2xl flex items-center justify-between">
+                      <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-full bg-zinc-800 flex items-center justify-center text-pink-500">
+                          <CheckCircle2 size={20} />
+                        </div>
+                        <div>
+                          <p className="font-bold">{w.type}</p>
+                          <p className="text-xs text-zinc-500">{w.duration} min • {w.userName}</p>
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-xs font-bold text-pink-500">+{w.duration * 2} pts</span>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </section>
+          </div>
+        )}
+
+        {activeTab === 'history' && (
+          <div className="space-y-4 animate-in fade-in slide-in-from-bottom-4 duration-500">
+            <h3 className="text-2xl font-bold mb-6">Histórico Completo</h3>
+            {workouts.map((w) => (
+              <div key={w.id} className="bg-zinc-900 border border-zinc-800 p-4 rounded-2xl flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-full bg-zinc-800 flex items-center justify-center text-zinc-400">
+                    <Calendar size={20} />
+                  </div>
+                  <div>
+                    <p className="font-bold">{w.type}</p>
+                    <p className="text-xs text-zinc-500">
+                      {w.timestamp ? new Date(w.timestamp.seconds * 1000).toLocaleDateString('pt-BR') : 'Agora'} • {w.duration} min
+                    </p>
+                  </div>
+                </div>
+                <span className="text-xs font-bold px-2 py-1 bg-zinc-800 rounded text-zinc-300 uppercase tracking-tighter">
+                  {w.userName}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {activeTab === 'profile' && (
+          <div className="text-center py-12 animate-in fade-in slide-in-from-bottom-4 duration-500">
+            <div className="w-24 h-24 bg-gradient-to-tr from-pink-500 to-violet-600 rounded-full mx-auto flex items-center justify-center mb-4 shadow-lg shadow-pink-500/20">
+              <UserIcon size={48} className="text-white" />
+            </div>
+            <h2 className="text-2xl font-bold tracking-tight">Atleta GymVit</h2>
+            <p className="text-zinc-500 mb-8">Seu ID: <span className="font-mono text-xs text-zinc-600">{user?.uid}</span></p>
+            
+            <div className="grid grid-cols-2 gap-4 max-w-sm mx-auto">
+              <div className="bg-zinc-900 p-6 rounded-3xl border border-zinc-800">
+                <p className="text-3xl font-black text-pink-500">{calculatePoints()}</p>
+                <p className="text-xs text-zinc-500 uppercase font-bold tracking-widest mt-1">Pontos</p>
+              </div>
+              <div className="bg-zinc-900 p-6 rounded-3xl border border-zinc-800">
+                <p className="text-3xl font-black text-blue-500">0</p>
+                <p className="text-xs text-zinc-500 uppercase font-bold tracking-widest mt-1">Desafios</p>
+              </div>
+            </div>
+
+            <div className="mt-12 bg-zinc-900/50 p-6 rounded-3xl border border-zinc-800 text-left">
+              <h4 className="font-bold mb-2 flex items-center gap-2">
+                <AlertCircle size={18} className="text-yellow-500" />
+                Como compartilhar?
+              </h4>
+              <p className="text-sm text-zinc-400 leading-relaxed">
+                Este app sincroniza automaticamente. Quando você abrir o link final, sua namorada só precisa abrir o mesmo link no celular dela. Vocês verão os treinos um do outro instantaneamente!
+              </p>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Floating Action Button */}
+      <button 
+        onClick={() => setShowModal(true)}
+        className="fixed bottom-24 right-6 w-14 h-14 bg-pink-500 rounded-full flex items-center justify-center shadow-lg shadow-pink-500/40 hover:scale-110 active:scale-95 transition-all z-20"
+      >
+        <Plus size={28} className="text-white" />
+      </button>
+
+      {/* Navigation Bar */}
+      <nav className="fixed bottom-0 left-0 right-0 bg-zinc-900/80 backdrop-blur-xl border-t border-zinc-800 px-6 py-4 flex justify-between items-center z-30">
+        <button 
+          onClick={() => setActiveTab('home')}
+          className={`flex flex-col items-center gap-1 transition-colors ${activeTab === 'home' ? 'text-pink-500' : 'text-zinc-500 hover:text-zinc-300'}`}
+        >
+          <Dumbbell size={24} />
+          <span className="text-[10px] font-bold uppercase tracking-tighter">Início</span>
+        </button>
+        <button 
+          onClick={() => setActiveTab('history')}
+          className={`flex flex-col items-center gap-1 transition-colors ${activeTab === 'history' ? 'text-pink-500' : 'text-zinc-500 hover:text-zinc-300'}`}
+        >
+          <History size={24} />
+          <span className="text-[10px] font-bold uppercase tracking-tighter">Histórico</span>
+        </button>
+        <button 
+          onClick={() => setActiveTab('profile')}
+          className={`flex flex-col items-center gap-1 transition-colors ${activeTab === 'profile' ? 'text-pink-500' : 'text-zinc-500 hover:text-zinc-300'}`}
+        >
+          <UserIcon size={24} />
+          <span className="text-[10px] font-bold uppercase tracking-tighter">Perfil</span>
+        </button>
+      </nav>
+
+      {/* Modal Treino */}
+      {showModal && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-4">
+          <div className="bg-zinc-900 w-full max-w-md rounded-t-[32px] sm:rounded-3xl p-8 animate-in slide-in-from-bottom duration-300 shadow-2xl border border-zinc-800">
+            <h3 className="text-2xl font-black italic uppercase tracking-tighter mb-6 text-pink-500">Novo Registro</h3>
+            <form onSubmit={handleAddWorkout} className="space-y-6">
+              <div>
+                <label className="block text-xs font-bold uppercase text-zinc-500 mb-2 ml-1">Tipo de Treino</label>
+                <select 
+                  className="w-full bg-zinc-800 border-none rounded-2xl p-4 focus:ring-2 focus:ring-pink-500 transition-all outline-none"
+                  value={workoutType}
+                  onChange={(e) => setWorkoutType(e.target.value)}
+                >
+                  <option>Musculação</option>
+                  <option>Cardio</option>
+                  <option>Crossfit</option>
+                  <option>Yoga / Alongamento</option>
+                  <option>Outro</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold uppercase text-zinc-500 mb-2 ml-1 text-pink-100">Duração (minutos)</label>
+                <input 
+                  type="number" 
+                  placeholder="Ex: 45"
+                  className="w-full bg-zinc-800 border-none rounded-2xl p-4 focus:ring-2 focus:ring-pink-500 transition-all outline-none"
+                  value={duration}
+                  onChange={(e) => setDuration(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="flex gap-3 pt-4">
+                <button 
+                  type="button"
+                  onClick={() => setShowModal(false)}
+                  className="flex-1 bg-zinc-800 text-white font-bold py-4 rounded-2xl active:scale-95 transition-all"
+                >
+                  Cancelar
+                </button>
+                <button 
+                  type="submit"
+                  className="flex-[2] bg-pink-500 text-white font-bold py-4 rounded-2xl shadow-lg shadow-pink-500/30 active:scale-95 transition-all"
+                >
+                  Salvar Treino
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
